@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Rolling Coal Survival - Zoom Out</title>
+    <style>
+        body {
+            margin: 0;
+            background: linear-gradient(to bottom, #1e3c72, #2a5298, #6dd5ed);
+            overflow: hidden;
+            font-family: 'Arial Black', sans-serif;
+            height: 100vh;
+        }
+
+        /* Auspuff kleiner & weiter im Eck */
+        #exhaust-pipe {
+            position: absolute;
+            bottom: -20px;
+            left: -20px;
+            width: 100px;
+            height: 100px;
+            background: linear-gradient(135deg, #222, #555, #222);
+            border: 6px solid #111;
+            border-radius: 50%;
+            z-index: 20;
+        }
+
+        #exhaust-hole {
+            position: absolute;
+            top: 20px; left: 20px;
+            width: 50px; height: 50px;
+            background: #000;
+            border-radius: 50%;
+        }
+
+        /* Cockpit */
+        #cockpit {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 15px;
+            border-radius: 15px;
+            border: 2px solid #444;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            z-index: 100;
+            transform: scale(0.9); /* Cockpit auch etwas kleiner */
+        }
+
+        .slider-container { display: flex; flex-direction: column; align-items: center; color: white; }
+        input[type=range][orient=vertical] { appearance: slider-vertical; width: 15px; height: 120px; }
+
+        #pedal {
+            width: 70px; height: 100px;
+            background: #333; border: 3px solid #666; border-radius: 8px;
+            color: white; cursor: pointer; display: flex; align-items: center;
+            justify-content: center; font-size: 10px; text-align: center;
+            transition: 0.1s; box-shadow: 0 5px 0 #111;
+        }
+        #pedal:active { transform: translateY(4px); box-shadow: 0 1px 0 #111; }
+
+        /* Game Over Anzeige */
+        #smoke-meter {
+            position: absolute;
+            top: 20px; left: 20px;
+            width: 250px; height: 25px;
+            background: rgba(0,0,0,0.5);
+            border: 2px solid white;
+            border-radius: 15px;
+            overflow: hidden;
+            z-index: 1000;
+        }
+        #meter-fill { width: 0%; height: 100%; background: linear-gradient(to right, #4caf50, #ff5252); transition: width 0.3s; }
+        #meter-text { position: absolute; width: 100%; text-align: center; color: white; font-size: 12px; line-height: 25px; }
+
+        #game-over {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); color: red;
+            display: none; flex-direction: column; justify-content: center;
+            align-items: center; z-index: 2000;
+        }
+
+        .switch { position: relative; display: inline-block; width: 50px; height: 26px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #cc2200; transition: .4s; border-radius: 34px; }
+        .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 4px; bottom: 4px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: #4caf50; }
+        input:checked + .slider:before { transform: translateX(24px); }
+
+        canvas { display: block; position: absolute; top: 0; left: 0; z-index: 5; }
+        .label { font-size: 9px; margin-bottom: 5px; color: #aaa; text-transform: uppercase; }
+    </style>
+</head>
+<body>
+
+    <div id="game-over">
+        <h1 style="font-size: 5rem;">ERSTICKT!</h1>
+        <p style="color: white;">Der Rauch hat alles übernommen.</p>
+        <button onclick="location.reload()" style="padding: 15px 30px; font-family: 'Arial Black'; cursor: pointer;">NEUSTART</button>
+    </div>
+
+    <div id="smoke-meter">
+        <div id="meter-fill"></div>
+        <div id="meter-text">LUFTQUALITÄT</div>
+    </div>
+
+    <canvas id="smokeCanvas"></canvas>
+
+    <div id="cockpit">
+        <div class="slider-container">
+            <span class="label">System</span>
+            <label class="switch"><input type="checkbox" id="masterSwitch" checked><span class="slider"></span></label>
+        </div>
+        <div class="slider-container">
+            <span class="label">Ruß (1-10)</span>
+            <input type="range" id="smokeLevel" min="1" max="10" value="7" orient="vertical">
+            <span id="levelDisplay" style="color:#ffd700; margin-top:5px;">7</span>
+        </div>
+        <div class="slider-container">
+            <span class="label">Gaspedal</span>
+            <div id="pedal">VOLL<br>GAS</div>
+        </div>
+    </div>
+
+    <div id="exhaust-pipe"><div id="exhaust-hole"></div></div>
+
+    <script>
+        const canvas = document.getElementById('smokeCanvas');
+        const ctx = canvas.getContext('2d');
+        const smokeLevelInput = document.getElementById('smokeLevel');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const masterSwitch = document.getElementById('masterSwitch');
+        const pedal = document.getElementById('pedal');
+        const meterFill = document.getElementById('meter-fill');
+        const gameOverScreen = document.getElementById('game-over');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let particles = [];
+        let isGas = false;
+        let gameOver = false;
+
+        pedal.addEventListener('mousedown', () => isGas = true);
+        window.addEventListener('mouseup', () => isGas = false);
+        smokeLevelInput.addEventListener('input', () => levelDisplay.innerText = smokeLevelInput.value);
+
+        class SmokeParticle {
+            constructor(x, y, level) {
+                this.x = x;
+                this.y = y;
+                let powerScale = level / 7;
+
+                this.vx = Math.random() * (15 * powerScale) + 5; 
+                this.vy = -(Math.random() * (12 * powerScale) + 3);
+                
+                this.size = Math.random() * 10 + 5;
+                this.growth = (Math.random() * 1.8 + 0.6) * powerScale;
+                
+                let colorBase = 45 - (level * 4.5);
+                let colorVal = Math.max(0, Math.floor(Math.random() * colorBase)); 
+                this.color = `rgba(${colorVal}, ${colorVal}, ${colorVal},`;
+                
+                this.alpha = 0.95;
+
+                // DECAY LOGIK
+                if (level >= 10) {
+                    this.decay = 0; // Bleibt für immer
+                } else if (level >= 5) {
+                    this.decay = 0.0005; // Bleibt sehr lange
+                } else {
+                    this.decay = 0.015; // Geht schnell weg
+                }
+                
+                this.rotation = Math.random() * Math.PI * 2;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.1;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.size += this.growth;
+                this.alpha -= this.decay;
+                this.rotation += this.rotationSpeed;
+                
+                this.vy -= 0.05;
+                this.vx *= 0.99;
+                this.vy *= 0.99;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                
+                let gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size);
+                gradient.addColorStop(0, `${this.color} ${this.alpha})`);
+                gradient.addColorStop(1, `${this.color} 0)`);
+                
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function animate() {
+            if (gameOver) return;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (masterSwitch.checked) {
+                const rect = document.getElementById('exhaust-hole').getBoundingClientRect();
+                const spawnX = rect.left + rect.width / 2;
+                const spawnY = rect.top + rect.height / 2;
+                const level = parseInt(smokeLevelInput.value);
+                
+                let rate = isGas ? Math.floor(level * 2.5) : 0;
+                for (let i = 0; i < rate; i++) {
+                    particles.push(new SmokeParticle(spawnX, spawnY, level));
+                }
+            }
+
+            for (let i = 0; i < particles.length; i++) {
+                particles[i].update();
+                particles[i].draw();
+
+                if (particles[i].alpha <= 0 || particles[i].size > 1200) {
+                    particles.splice(i, 1);
+                    i--;
+                }
+            }
+
+            // GAME OVER LOGIK: Berechne die "Verschmutzung"
+            // Wir messen, wie viele Partikel auf dem Schirm sind
+            let pollution = (particles.length / 4000) * 100;
+            meterFill.style.width = Math.min(pollution, 100) + "%";
+
+            if (pollution >= 100) {
+                gameOver = true;
+                gameOverScreen.style.display = 'flex';
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+    </script>
+</body>
+</html>
